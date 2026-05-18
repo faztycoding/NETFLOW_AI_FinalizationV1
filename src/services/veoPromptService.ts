@@ -7390,14 +7390,19 @@ const analyzeWithOpenAI = async (imageBase64: string, productName: string): Prom
 
 Product Name: ${productName}
 
-Describe using the 5-Part Formula:
-1. PRODUCT HIGHLIGHT: Material, texture, finish, packaging details (e.g. "sleek matte white with brushed aluminum buttons")
-2. CHARACTER ACTION: How a presenter should interact with this product (e.g. "gently holding and showing to camera")
-3. ENVIRONMENT: Best background setting for this product (e.g. "bright minimalist bathroom with soft-focus plants")
-4. LIGHTING: Ideal lighting style (e.g. "soft natural morning light, high-key, warm tones")
-5. CINEMATIC: Best camera approach (e.g. "close-up product shots, 35mm lens feel")
+Respond in EXACTLY this JSON format (no markdown, no extra text):
+{
+  "productHighlight": "<Material, texture, finish, packaging details>",
+  "characterAction": "<How a presenter should interact with this product>",
+  "environment": "<Best background setting for this product>",
+  "lighting": "<Ideal lighting style (e.g. soft natural morning light)>",
+  "cinematic": "<Best camera approach (e.g. close-up product shots)>",
+  "colorPalette": "<Dominant colors e.g. matte black with gold accents, silver cap>",
+  "labelText": "<Exact visible text on label if any, or empty string>",
+  "primaryShape": "<e.g. tall cylindrical bottle 200ml, flat rectangular box>"
+}
 
-Keep response concise (max 150 words). No brand names. Focus on visual details useful for video generation.`
+Keep descriptions concise (max 20 words per field). No brand names. Focus on visual details useful for video generation.`
                     },
                     {
                         type: "image_url",
@@ -7405,7 +7410,7 @@ Keep response concise (max 150 words). No brand names. Focus on visual details u
                     }
                 ]
             }],
-            max_tokens: 300
+            max_tokens: 400
         })
     });
 
@@ -7423,7 +7428,7 @@ const analyzeWithGemini = async (imageBase64: string, productName: string): Prom
     if (!apiKey) throw new Error("Gemini API Key ไม่พบ! กรุณาใส่ Key ใน Settings");
 
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
     // Extract base64 data (remove prefix)
     const base64Data = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
@@ -7434,14 +7439,19 @@ const analyzeWithGemini = async (imageBase64: string, productName: string): Prom
 
 Product Name: ${productName}
 
-Describe using the 5-Part Formula:
-1. PRODUCT HIGHLIGHT: Material, texture, finish, packaging details (e.g. "sleek matte white with brushed aluminum buttons")
-2. CHARACTER ACTION: How a presenter should interact with this product (e.g. "gently holding and showing to camera")
-3. ENVIRONMENT: Best background setting for this product (e.g. "bright minimalist bathroom with soft-focus plants")
-4. LIGHTING: Ideal lighting style (e.g. "soft natural morning light, high-key, warm tones")
-5. CINEMATIC: Best camera approach (e.g. "close-up product shots, 35mm lens feel")
+Respond in EXACTLY this JSON format (no markdown, no extra text):
+{
+  "productHighlight": "<Material, texture, finish, packaging details>",
+  "characterAction": "<How a presenter should interact with this product>",
+  "environment": "<Best background setting for this product>",
+  "lighting": "<Ideal lighting style (e.g. soft natural morning light)>",
+  "cinematic": "<Best camera approach (e.g. close-up product shots)>",
+  "colorPalette": "<Dominant colors e.g. matte black with gold accents, silver cap>",
+  "labelText": "<Exact visible text on label if any, or empty string>",
+  "primaryShape": "<e.g. tall cylindrical bottle 200ml, flat rectangular box>"
+}
 
-Keep response concise (max 150 words). No brand names. Focus on visual details useful for video generation.`,
+Keep descriptions concise (max 20 words per field). No brand names. Focus on visual details useful for video generation.`,
         {
             inlineData: {
                 data: base64Data,
@@ -7685,27 +7695,42 @@ export const generatePrompts = async (config: PromptGenerationConfig): Promise<G
 };
 
 /**
- * Parse AI vision analysis (numbered 1-5 format) into structured parts.
- * Returns an object with keys: product, character, environment, lighting, cinematic
+ * Parse AI vision analysis into structured parts.
+ * Primary: JSON format (new). Fallback: numbered 1-5 format (legacy).
+ * Returns an object with keys: product, character, environment, lighting, cinematic, colorPalette, labelText, primaryShape
  */
 const parseAiAnalysis = (analysis: string): Record<string, string> => {
+    if (!analysis) return {};
+
+    // Primary: try JSON parse (new format from upgraded prompt)
+    try {
+        const cleanJson = analysis.replace(/^```json\n/i, '').replace(/\n```\s*$/m, '').trim();
+        const parsed = JSON.parse(cleanJson);
+        return {
+            product: parsed.productHighlight || '',
+            character: parsed.characterAction || '',
+            environment: parsed.environment || '',
+            lighting: parsed.lighting || '',
+            cinematic: parsed.cinematic || '',
+            colorPalette: parsed.colorPalette || '',
+            labelText: parsed.labelText || '',
+            primaryShape: parsed.primaryShape || ''
+        };
+    } catch (_e) {
+        // Fallback: legacy numbered 1-5 format
+    }
+
     const result: Record<string, string> = {};
-    if (!analysis) return result;
-
-    // Match patterns like "1. PRODUCT HIGHLIGHT: ..." or "1. **PRODUCT HIGHLIGHT**: ..."
-    const patterns: [string, RegExp][] = [
-        ["product", /(?:1\.\s*\**PRODUCT\s*HIGHLIGHT\**\s*[:：]\s*)(.*?)(?=\n\s*2\.|$)/is],
-        ["character", /(?:2\.\s*\**CHARACTER\s*ACTION\**\s*[:：]\s*)(.*?)(?=\n\s*3\.|$)/is],
-        ["environment", /(?:3\.\s*\**ENVIRONMENT\**\s*[:：]\s*)(.*?)(?=\n\s*4\.|$)/is],
-        ["lighting", /(?:4\.\s*\**LIGHTING\**\s*[:：]\s*)(.*?)(?=\n\s*5\.|$)/is],
-        ["cinematic", /(?:5\.\s*\**CINEMATIC\**\s*[:：]\s*)(.*?)$/is],
+    const legacyPatterns: [string, RegExp][] = [
+        ["product", /1\.\s*\**PRODUCT\s*HIGHLIGHT\**\s*[:：]\s*([\s\S]*?)(?=\n\s*2\.|$)/i],
+        ["character", /2\.\s*\**CHARACTER\s*ACTION\**\s*[:：]\s*([\s\S]*?)(?=\n\s*3\.|$)/i],
+        ["environment", /3\.\s*\**ENVIRONMENT\**\s*[:：]\s*([\s\S]*?)(?=\n\s*4\.|$)/i],
+        ["lighting", /4\.\s*\**LIGHTING\**\s*[:：]\s*([\s\S]*?)(?=\n\s*5\.|$)/i],
+        ["cinematic", /5\.\s*\**CINEMATIC\**\s*[:：]\s*([\s\S]*?)$/i],
     ];
-
-    for (const [key, regex] of patterns) {
+    for (const [key, regex] of legacyPatterns) {
         const match = analysis.match(regex);
-        if (match?.[1]) {
-            result[key] = match[1].trim().replace(/\*+/g, '');
-        }
+        if (match?.[1]) result[key] = match[1].trim().replace(/\*+/g, '');
     }
 
     return result;
@@ -8219,6 +8244,10 @@ const buildImagePrompt = (
     const styleGuide = resolveStyleGuide(config);
     const visualStyleDesc = styleGuide.imageStyle;
 
+    // ── Color + Label authority from AI analysis (prevents color drift) ──
+    const colorAuthority = ai.colorPalette ? `COLOR AUTHORITY: Dominant product colors are "${ai.colorPalette}". Reproduce these exact colors — IMMUTABLE.` : '';
+    const labelAuthority = ai.labelText ? `LABEL FIDELITY: Reproduce visible label text "${ai.labelText}" with correct font, letter-spacing, and no misspelling.` : '';
+
     // ── Fitness/Supplement/Protein/Yoga/Sportswear body override ──
     const ATHLETIC_CATEGORIES = new Set(['supplement', 'fitness', 'protein', 'yoga', 'sportswear']);
     const isFitnessCategory = ATHLETIC_CATEGORIES.has(category);
@@ -8301,7 +8330,7 @@ ${charDescPrompt ? `\nCHARACTER NOTE: No character reference image provided. Gen
 
     let prompt = `Professional ${templateConfig.englishName} photograph.
 
-[PRODUCT] ${imageSafeProductName}: ${productDesc}. ${productAnatomy} PRODUCT IDENTITY LOCK: exact packaging silhouette, proportions, cap/closure distinctive design, label typography and font, color palette, material texture and finish — all from reference image. Render with extreme surface detail: visible material grain, realistic light response (specular highlights on glossy, soft diffusion on matte, caustics and refraction on glass/transparent elements, light dispersion on faceted surfaces). Reproduce all text, logos, and branding on the product label exactly as shown in the reference image — correct font, correct letter spacing, no misspelling, no gibberish, high-fidelity logo detail. Product lit with soft rim light defining silhouette edges, key light revealing surface texture and material quality.
+[PRODUCT] ${imageSafeProductName}: ${productDesc}. ${productAnatomy} PRODUCT IDENTITY LOCK: exact packaging silhouette, proportions, cap/closure distinctive design, label typography and font, color palette, material texture and finish — all from reference image. Render with extreme surface detail: visible material grain, realistic light response (specular highlights on glossy, soft diffusion on matte, caustics and refraction on glass/transparent elements, light dispersion on faceted surfaces). Reproduce all text, logos, and branding on the product label exactly as shown in the reference image — correct font, correct letter spacing, no misspelling, no gibberish, high-fidelity logo detail. Product lit with soft rim light defining silhouette edges, key light revealing surface texture and material quality. ${colorAuthority} ${labelAuthority}
 [CHARACTER] ${characterLine}.
 [INTERACTION] ${touchDesc}. ${imageInteraction}${imageUsageRealism ? ` ${imageUsageRealism}` : ''}
 [HANDS] ${imageGripPhysics}

@@ -763,10 +763,8 @@ const CreateVideoTab = () => {
                                 type="button"
                                 onClick={() => { 
                                     setLoopCount(Infinity); 
-                                    setShowCustomLoop(false);
                                     if (isUploading && !isLooping) {
                                         setIsLooping(true);
-                                        (window as any).__NETFLOW_STOP_LOOP__ = false;
                                     }
                                 }}
                                 className={`w-7 h-7 rounded-lg text-[12px] font-bold transition-all ${
@@ -777,46 +775,27 @@ const CreateVideoTab = () => {
                             >
                                 ∞
                             </button>
-                            {/* Custom */}
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setShowCustomLoop(true);
-                                    if (![1,2,3,5,10].includes(loopCount) && loopCount !== Infinity) return;
-                                    setLoopCount(20);
-                                    if (isUploading && !isLooping) {
-                                        setIsLooping(true);
-                                        (window as any).__NETFLOW_STOP_LOOP__ = false;
+                            {/* Spend Cap (Number Input) */}
+                            <input
+                                type="number"
+                                min={1}
+                                max={999}
+                                value={loopCount === Infinity ? '' : loopCount}
+                                placeholder="เลข"
+                                onChange={(e) => {
+                                    const v = parseInt(e.target.value, 10);
+                                    if (!isNaN(v) && v >= 1) {
+                                        setLoopCount(Math.min(v, 999));
+                                        if (isUploading && v > 1 && !isLooping) {
+                                            setIsLooping(true);
+                                        }
+                                    } else if (e.target.value === '') {
+                                         // fallback if user clears the input manually but didn't press infinity
+                                         setLoopCount(1);
                                     }
                                 }}
-                                className={`h-7 px-2 rounded-lg text-[9px] font-bold transition-all ${
-                                    showCustomLoop
-                                        ? 'bg-neon-red text-white shadow-md shadow-neon-red/30 scale-110'
-                                        : 'bg-muted/30 text-muted-foreground hover:bg-neon-red/20 hover:text-neon-red border border-border/50'
-                                }`}
-                            >
-                                กำหนดเอง
-                            </button>
-                            {showCustomLoop && (
-                                <input
-                                    type="number"
-                                    min={1}
-                                    max={9999}
-                                    value={loopCount === Infinity ? '' : loopCount}
-                                    onChange={(e) => {
-                                        const v = parseInt(e.target.value, 10);
-                                        if (!isNaN(v) && v >= 1) {
-                                            setLoopCount(v);
-                                            if (isUploading && v > 1 && !isLooping) {
-                                                setIsLooping(true);
-                                                (window as any).__NETFLOW_STOP_LOOP__ = false;
-                                            }
-                                        }
-                                    }}
-                                    className="w-14 h-7 rounded-lg text-[10px] font-bold text-center bg-muted/30 border border-neon-red/50 text-foreground focus:outline-none focus:ring-1 focus:ring-neon-red/50"
-                                    autoFocus
-                                />
-                            )}
+                                className="w-12 h-7 rounded-lg text-[10px] font-bold text-center bg-muted/30 border border-neon-red/50 text-foreground focus:outline-none focus:ring-1 focus:ring-neon-red/50"
+                            />
                         </div>
                         {isLooping && (
                             <span className="text-[10px] text-neon-red font-medium ml-auto animate-pulse">
@@ -889,7 +868,6 @@ const CreateVideoTab = () => {
                                 if (!isLooping && loopCount > 1) {
                                     setIsLooping(true);
                                     setCurrentLoop(0);
-                                    (window as any).__NETFLOW_STOP_LOOP__ = false;
                                 }
                                 
                                 // Reset stats and start timer — only on FIRST loop, not re-triggers
@@ -937,23 +915,32 @@ const CreateVideoTab = () => {
                                             },
                                             (res) => {
                                                 if (chrome.runtime.lastError) {
-                                                    resolve({ success: false, message: chrome.runtime.lastError.message || "Connection failed" });
+                                                    resolve({ success: false, message: chrome.runtime.lastError.message || "Unknown error" });
                                                 } else {
-                                                    resolve(res || { success: false, message: "No response" });
+                                                    resolve(res || { success: false, message: "No response from extension" });
                                                 }
                                             }
                                         );
                                     });
-                                    if (response.success) {
+
+                                    if (response?.success) {
                                         setUploadStatus(response.message);
+                                        setPromptCompleteAnim(true);
+                                        setTimeout(() => setPromptCompleteAnim(false), 2000);
+                                        // Set a timeout to clear the success message and unlock the button
+                                        // This is a safety fallback in case the content script doesn't send VIDEO_GENERATION_COMPLETE
+                                        setTimeout(() => {
+                                            if (isUploading) {
+                                                setUploadStatus("⏳ Automation is running in the background...");
+                                            }
+                                        }, 10000);
                                     } else {
-                                        // If looping, skip this iteration and advance to next loop
                                         if (isLoopingRef.current) {
                                             setUploadStatus(`⚠️ ${response.message} — ข้ามไปรอบถัดไป`);
                                             try {
                                                 chrome.runtime.sendMessage({
                                                     type: "VIDEO_GENERATION_ERROR",
-                                                    error: response.message || "OPEN_FLOW_AND_GENERATE failed",
+                                                    error: response.message,
                                                     source: "veo",
                                                     recoverable: true
                                                 });
@@ -964,13 +951,12 @@ const CreateVideoTab = () => {
                                         }
                                     }
                                 } catch (err: any) {
-                                    // If looping, skip this iteration and advance to next loop
                                     if (isLoopingRef.current) {
                                         setUploadStatus(`⚠️ ${err.message} — ข้ามไปรอบถัดไป`);
                                         try {
                                             chrome.runtime.sendMessage({
                                                 type: "VIDEO_GENERATION_ERROR",
-                                                error: err.message || "Automation request failed",
+                                                error: err.message,
                                                 source: "veo",
                                                 recoverable: true
                                             });
@@ -996,18 +982,14 @@ const CreateVideoTab = () => {
                                 <>
                                     <Loader2 className="w-5 h-5 animate-spin" />
                                     <span className="tracking-wider uppercase text-sm" style={{ animation: 'electric-text-glow 1s ease-in-out infinite' }}>
-                                        {isLooping ? `Loop ${currentLoop + 1}/${loopCount} — AI กำลังทำงาน...` : 'AI กำลังทำงาน...'}
+                                        ระบบกำลังทำงาน...
                                     </span>
-                                    <Sparkles className="w-4 h-4 animate-pulse" />
                                 </>
                             ) : (
                                 <>
-                                    <Zap className="w-5 h-5" />
+                                    <Wand2 className="w-5 h-5" />
                                     <span className="tracking-wider uppercase text-sm">
-                                        AUTOMATION
-                                    </span>
-                                    <span className="text-[10px] font-normal opacity-70">
-                                        {loopCount === Infinity ? 'สร้างคลิปอัตโนมัติ x∞' : loopCount > 1 ? `สร้างคลิปอัตโนมัติ x${loopCount}` : 'สร้างคลิปอัตโนมัติ'}
+                                        AUTOMATION <span className="opacity-80 text-xs ml-1 lowercase font-normal tracking-normal">สร้างคลิปอัตโนมัติ</span>
                                     </span>
                                 </>
                             )}

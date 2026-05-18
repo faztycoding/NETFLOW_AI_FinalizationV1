@@ -370,14 +370,17 @@ function getTimerPort(): chrome.runtime.Port | null {
     }
 }
 
+// Module level stop flag for RPA
+let _isStopped = false;
+
 const sleep = (ms: number) => new Promise<void>((resolve, reject) => {
-    if ((window as any).__NETFLOW_STOP__) return reject(new NetflowAbortError());
+    if (_isStopped) return reject(new NetflowAbortError());
 
     let resolved = false;
     const done = () => {
         if (resolved) return;
         resolved = true;
-        if ((window as any).__NETFLOW_STOP__) return reject(new NetflowAbortError());
+        if (_isStopped) return reject(new NetflowAbortError());
         resolve();
     };
 
@@ -430,7 +433,7 @@ const sleep = (ms: number) => new Promise<void>((resolve, reject) => {
 
 /** Check if automation should stop (user clicked stop button) */
 function checkStop(): boolean {
-    return !!(window as any).__NETFLOW_STOP__;
+    return _isStopped;
 }
 
 /** Detect minimized/hidden window — getBoundingClientRect returns all zeros in this state */
@@ -2287,25 +2290,35 @@ async function configureFlowSettings(orientation: string, outputCount: number): 
 
     if (!selectedImage) WARN("⚠️ ไม่พบปุ่มโหมด Image — อาจอยู่ในโหมดนี้แล้ว หรือต้องสลับด้วยตนเอง");
 
-    // Select orientation
-    const orientationText = orientation === "horizontal" ? "แนวนอน" : "แนวตั้ง";
-    const orientationEn = orientation === "horizontal" ? "landscape" : "portrait";
-    for (const btn of document.querySelectorAll<HTMLElement>("button, div, span, [role='tab'], [role='option'], [role='button']")) {
-        const txt = (btn.textContent || "").trim();
-        if (txt.length > 30) continue;
-        if (txt === orientationText || txt.includes(orientationText) || txt.toLowerCase() === orientationEn || txt.toLowerCase().includes(orientationEn)) {
-            const oRect = btn.getBoundingClientRect();
-            const oOpts = { bubbles: true, cancelable: true, clientX: oRect.left + oRect.width / 2, clientY: oRect.top + oRect.height / 2, button: 0 };
-            btn.dispatchEvent(new PointerEvent("pointerdown", { ...oOpts, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
-            btn.dispatchEvent(new MouseEvent("mousedown", oOpts));
-            await sleep(80);
-            btn.dispatchEvent(new PointerEvent("pointerup", { ...oOpts, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
-            btn.dispatchEvent(new MouseEvent("mouseup", oOpts));
-            btn.dispatchEvent(new MouseEvent("click", oOpts));
-            LOG(`เลือกทิศทาง: ${orientationText}`);
-            await sleep(400);
+    // Select orientation (using stable Radix aria-controls)
+    const targetAria = orientation === "horizontal" ? "LANDSCAPE" : "PORTRAIT";
+    const orientationSelectors = [
+        `button.flow_tab_slider_trigger[aria-controls*="${targetAria}"]`,
+        `button[role='tab'][aria-controls*="${targetAria}"]`,
+        `[aria-controls*="${targetAria}"]`
+    ];
+
+    let foundBtn: HTMLElement | null = null;
+    for (const sel of orientationSelectors) {
+        const btn = document.querySelector<HTMLElement>(sel);
+        if (btn) {
+            foundBtn = btn;
             break;
         }
+    }
+
+    if (foundBtn) {
+        const oRect = foundBtn.getBoundingClientRect();
+        const oOpts = { bubbles: true, cancelable: true, clientX: oRect.left + oRect.width / 2, clientY: oRect.top + oRect.height / 2, button: 0 };
+        foundBtn.dispatchEvent(new PointerEvent("pointerdown", { ...oOpts, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
+        await sleep(80);
+        foundBtn.dispatchEvent(new PointerEvent("pointerup", { ...oOpts, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
+        foundBtn.dispatchEvent(new MouseEvent("mouseup", oOpts));
+        foundBtn.dispatchEvent(new MouseEvent("click", oOpts));
+        LOG(`เลือกทิศทาง: ${orientation === "horizontal" ? "16:9 (Landscape)" : "9:16 (Portrait)"}`);
+        await sleep(400);
+    } else {
+        WARN(`⚠️ ไม่พบปุ่มเลือกทิศทาง (${targetAria})`);
     }
 
     // Select count
@@ -5055,7 +5068,7 @@ async function checkAndRunPendingAction(): Promise<void> {
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.action === "GENERATE_IMAGE") {
-        (window as any).__NETFLOW_STOP__ = false;
+        _isStopped = false;
         LOG("ได้รับคำสั่ง GENERATE_IMAGE");
         // Respond immediately to prevent MV3 service-worker message-channel timeout
         sendResponse({ success: true, message: "⏳ เริ่มกระบวนการอัตโนมัติแล้ว — ดูผลที่หน้า Google Flow", step: "started" });
@@ -5104,10 +5117,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return false;
     }
 
-    if (message?.action === "STOP_AUTOMATION") {
-        LOG("⛔ ได้รับ STOP_AUTOMATION — ตั้งค่าสถานะหยุด");
-        (window as any).__NETFLOW_STOP__ = true;
-        sendResponse({ success: true, message: "Stop signal sent" });
+    if (message?.action === "STOP_AUTOMATION" || message?.type === "STOP_ALL") {
+        LOG("⛔ ได้รับ STOP Signal — ตั้งค่าสถานะหยุด");
+        _isStopped = true;
+        sendResponse({ success: true, message: "Stop signal processed" });
         return false;
     }
 

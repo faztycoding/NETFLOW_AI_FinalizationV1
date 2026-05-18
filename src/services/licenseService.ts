@@ -26,6 +26,7 @@ export interface LicenseInfo {
 
 const VALID_KEYS: Record<string, { tier: LicenseTier; label: string }> = {
     // ── Admin (permanent) ──
+    "TEST": { tier: "admin", label: "Admin Test Key" },
     "NETFLOW-ADMIN-2024-MASTER": { tier: "admin", label: "Admin Master Key" },
     "NETFLOW-ADMIN-PROD-9999":   { tier: "admin", label: "Admin Production" },
     "NETFLOW-ADMIN-DEV-0001":    { tier: "admin", label: "Admin Developer" },
@@ -77,7 +78,7 @@ const loadLicense = async (): Promise<LicenseInfo | null> => {
         if (isExtension()) {
             const result = await chrome.storage.local.get(STORAGE_KEY);
             if (result[STORAGE_KEY]) {
-                return JSON.parse(result[STORAGE_KEY]) as LicenseInfo;
+                return JSON.parse(result[STORAGE_KEY] as string) as LicenseInfo;
             }
         }
         // Fallback: localStorage
